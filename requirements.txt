@@ -1,0 +1,17 @@
+numpy>=1.24
+pandas>=2.0
+pyarrow>=14
+requests>=2.31
+geopandas>=0.14
+shapely>=2.0
+pyproj>=3.6
+mercantile>=1.2
+mapbox-vector-tile>=2.0
+pillow>=10
+scipy>=1.10
+matplotlib>=3.7
+libpysal>=4.9
+esda>=2.5
+tzdata
+huggingface_hub>=0.30
+duckdb>=1.1

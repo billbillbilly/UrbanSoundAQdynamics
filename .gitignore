@@ -1,0 +1,5 @@
+config/mapillary_token.txt
+data/
+__pycache__/
+*.part
+models/

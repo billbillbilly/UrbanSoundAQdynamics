@@ -1,0 +1,15 @@
+{
+  "_note": "Boundaries come from US Census cartographic boundary files (shoreline-clipped). layer=place: cb_<vintage>_<state_fips>_place_500k; layer=county: cb_<vintage>_us_county_500k. The boundary step checks that NAME starts with expected_name and stops if not.",
+  "cities": [
+    {"slug": "manhattan",     "name": "Manhattan (New York County), NY", "layer": "county", "state_fips": "36", "geoid": "36061",   "expected_name": "New York",           "timezone": "America/New_York"},
+    {"slug": "seattle",       "name": "Seattle, WA",                     "layer": "place",  "state_fips": "53", "geoid": "5363000", "expected_name": "Seattle",            "timezone": "America/Los_Angeles"},
+    {"slug": "los_angeles",   "name": "Los Angeles, CA",                 "layer": "place",  "state_fips": "06", "geoid": "0644000", "expected_name": "Los Angeles",        "timezone": "America/Los_Angeles"},
+    {"slug": "san_francisco", "name": "San Francisco, CA",               "layer": "place",  "state_fips": "06", "geoid": "0667000", "expected_name": "San Francisco",      "timezone": "America/Los_Angeles"},
+    {"slug": "chicago",       "name": "Chicago, IL",                     "layer": "place",  "state_fips": "17", "geoid": "1714000", "expected_name": "Chicago",            "timezone": "America/Chicago"},
+    {"slug": "austin",        "name": "Austin, TX",                      "layer": "place",  "state_fips": "48", "geoid": "4805000", "expected_name": "Austin",             "timezone": "America/Chicago"},
+    {"slug": "miami",         "name": "Miami, FL",                       "layer": "place",  "state_fips": "12", "geoid": "1245000", "expected_name": "Miami",              "timezone": "America/New_York"},
+    {"slug": "washington_dc", "name": "Washington, DC",                  "layer": "place",  "state_fips": "11", "geoid": "1150000", "expected_name": "Washington",         "timezone": "America/New_York"},
+    {"slug": "boston",        "name": "Boston, MA",                      "layer": "place",  "state_fips": "25", "geoid": "2507000", "expected_name": "Boston",             "timezone": "America/New_York"},
+    {"slug": "nashville",     "name": "Nashville-Davidson (balance), TN", "layer": "place", "state_fips": "47", "geoid": "4752006", "expected_name": "Nashville-Davidson", "timezone": "America/Chicago"}
+  ]
+}

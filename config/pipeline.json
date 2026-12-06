@@ -1,0 +1,66 @@
+{
+  "data_root": "data",
+  "years": [2014, 2024],
+  "boundary_vintage": 2023,
+
+  "mapillary": {
+    "token_env": "MAPILLARY_TOKEN",
+    "token_file": "config/mapillary_token.txt",
+    "tile_zoom": 14,
+    "tile_workers": 8,
+    "download_workers": 16,
+    "thumb_size": 1024,
+    "camera_types": ["perspective"],
+    "panorama_camera_types": ["spherical", "equirectangular"],
+    "pano_thumb_size": 2048,
+    "min_image_side": 400
+  },
+
+  "buildings_filter": {
+    "enabled": true,
+    "release": "latest",
+    "memory_limit": "4GB"
+  },
+
+  "sampling": {
+    "cell_size_m": 200,
+    "images_per_cell_year": 20,
+    "backups_per_cell_year": 10,
+    "min_spacing_m_within_sequence": [40, 25],
+    "max_cells_per_year": 2000,
+    "include_panoramas": true,
+    "local_hours": [7, 19],
+    "min_quality_score": null,
+    "seed": 20261114
+  },
+
+  "panoramas": {
+    "view_size": 512,
+    "min_streetlike_views": 2
+  },
+
+  "streetlike_filter": {
+    "enabled": true,
+    "classifier_root": null,
+    "threshold": null,
+    "rounds": 5
+  },
+
+  "plot": {
+    "python": null,
+    "hex_size": 200,
+    "min_group": 3,
+    "close_threshold": 5.0,
+    "figures": ["1", "2"]
+  },
+
+  "model": {
+    "hf_repo": "xiaohaoy/ViewingSoundPAQ",
+    "revision": "main",
+    "local_dir": "models/ViewingSoundPAQ",
+    "update": false,
+    "python": "C:/Users/xiaohaoy/AppData/Local/anaconda3/envs/visual-soundscape/python.exe",
+    "device": "cuda",
+    "batch_size": 32
+  }
+}
