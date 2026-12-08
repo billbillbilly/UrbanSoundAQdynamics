@@ -25,7 +25,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from .common import AQ, is_pano_type, pano_view_names, paths, resolve
+from .common import AQ, is_pano_type, pano_view_names, paths
 from .download import current_accepted
 from .viewingsoundpaq import ensure_repo
 

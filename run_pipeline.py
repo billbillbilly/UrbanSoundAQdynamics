@@ -10,8 +10,8 @@ Steps (run in order; every step resumes and skips finished work):
   streetlike   street-view classifier (LORA_J), rejects -> backups   -> data/filters/<city>_rejected.csv
   predict      8 AQ + ISOPleasant/ISOEventful with the final photo model (ViewingSoundPAQ) -> data/predictions/<city>_aq.csv
   export       raw data: sampled images + outcome, per-image AQs, panorama views -> data/raw/<city>/
-  summarize    city x year tables, within-cell trends                  -> data/summary/*.csv
-  plot         paper Figures 1 and 2 per city (plotting/paper_figures.py) -> data/figures/<city>/*.pdf
+  summarize    city x year tables, panorama offset, coverage           -> data/summary/*.csv
+  plot         paper Figures 1, 2, S1, S2 per city (plotting/paper_figures.py) -> data/figures/<city>/*.pdf
   all          everything above; download/streetlike alternate up to streetlike_filter.rounds times
 
 Examples:

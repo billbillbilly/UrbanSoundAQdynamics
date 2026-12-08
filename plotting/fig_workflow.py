@@ -1,10 +1,7 @@
 """Parts of spatiotemporal_soundscape_workflow.py (F:/spatial_temporal_AQ/aq_analysis) that paper_figures.py uses, cut out unchanged."""
 from __future__ import annotations
 
-import argparse
-import ast
 import math
-import os
 import sys
 import warnings
 from pathlib import Path
@@ -13,8 +10,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from matplotlib.patches import Patch
-from matplotlib.patches import Rectangle
 from matplotlib.patches import FancyArrowPatch
 from shapely.ops import polygonize
 try:

@@ -1,8 +1,11 @@
-"""Step 9: the two paper figures for each city, made with plotting/paper_figures.py (from the analysis
+"""Step 10: the paper figures for each city, made with plotting/paper_figures.py (from the analysis
 folder F:\\spatial_temporal_AQ\\aq_analysis; only the functions it uses are kept, in plotting/fig_*.py).
 
-  Figure 1  AQ hot / cold spots by season: Gi* on 200 m hexagon means, FDR, levels that hold in >= 80% of redraws
-            within the photos' 80% prediction ranges drawn solid, the rest faded.
+  Figure 1  by season (all seasons + 4 columns): hot / cold spots of ISO pleasantness, ISO eventfulness, soundscape
+            variability (width of the photos' 80% AQ ranges) and residual variability (the part the predicted AQs do not explain). Gi* on 200 m hexagon
+            means with FDR.
+  Figure S1 hot / cold spots of each of the 8 AQs by season (appendix).
+  Figure S2 hexagon means of the two variability measures (appendix; made with Figure 1).
   Figure 2  season x time-of-day response types per hexagon: More peaceful / More lively / More stressful /
             More boring than usual (ISO circumplex quadrant of the shift from the hexagon's own average) or
             Close to usual (shift < plot.close_threshold %).
@@ -40,7 +43,7 @@ def run(cfg, cities):
                "--outdir", str(out), "--projected-crs", f"EPSG:{epsg}",
                "--hex-size", str(c.get("hex_size", 200)), "--min-group", str(c.get("min_group", 3)),
                "--close-threshold", str(c.get("close_threshold", 5.0)),
-               "--figures", *[str(f) for f in c.get("figures", ["1", "2"])]]
+               "--figures", *[str(f) for f in c.get("figures", ["1", "2", "S1"])]]
         print(f"[{slug}] {' '.join(cmd)}", flush=True)
         subprocess.run(cmd, check=True)
         print(f"[{slug}] figures -> {out}")

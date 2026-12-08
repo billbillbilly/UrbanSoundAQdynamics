@@ -39,7 +39,7 @@ step streetlike "${CITIES[@]}"     # scores, refills rejected strata and scores 
 step predict    "${CITIES[@]}"
 step export     "${CITIES[@]}"     # raw data per city -> data/raw/<city>/
 step summarize  "${CITIES[@]}"
-step plot       "${CITIES[@]}"     # paper Figures 1 and 2 per city -> data/figures/<city>/
+step plot       "${CITIES[@]}"     # paper Figures 1, 2, S1, S2 per city -> data/figures/<city>/
 
 echo
 echo "run_all.sh finished $(date)  log: $LOG"

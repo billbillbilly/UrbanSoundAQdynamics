@@ -60,9 +60,10 @@ SMOKE_TEST=1 bash run_all.sh       # with the 20-strata download test first
 
 ## 4. Figures (`plot`, files in `data/figures/<city>/`)
 
-The two paper figures for each city, made by `plotting/paper_figures.py` (from `F:\spatial_temporal_AQ\aq_analysis`).
-Only the functions it uses are kept: `fig_workflow.py` (hexagons, Gi*, map frame), `fig_uncertainty.py` (prediction
-ranges, FDR, redraw stability) and `fig_types_plot.py` (Figure 2 matrix). Settings in the `plot` block of `config/pipeline.json`.
+The paper figures for each city, made by `plotting/paper_figures.py` (from `F:\spatial_temporal_AQ\aq_analysis`).
+Only the functions it uses are kept: `fig_workflow.py` (hexagons, Gi*, map frame), `fig_hotspots.py` (hexagon Gi*
+with FDR, input columns; shifts values to positive before esda's Gi*, which otherwise flips the sign for negative
+variables such as the ISO coordinates) and `fig_types_plot.py` (Figure 2 matrix). Settings in the `plot` block of `config/pipeline.json`.
 
 - Input `data/predictions/<city>_aq.csv`. The panorama offset and the city-wide year effect are removed first
   (`panorama_offset_removed.csv`, `year_effects_removed.csv`).
@@ -70,9 +71,15 @@ ranges, FDR, redraw stability) and `fig_types_plot.py` (Figure 2 matrix). Settin
   boundary minus the Census TIGER area-water polygons of every county it touches (Manhattan: about 59 of 82 km2). Run
   `python run_pipeline.py boundaries` once to make it for cities that already have a boundary.
 - Hexagons of `plot.hex_size` (200 m) in the city's UTM zone.
-- Figure 1 (`figure_1_hexagon_gi_star_aq_hotspots_by_season.pdf`): AQ hot and cold spots by season, Gi* on hexagon
-  means with FDR; solid = holds in at least 80% of redraws within the photos' 80% prediction ranges, faded = significant
-  only before that check, grey = tested, not significant.
+- Figure 1 (`figure_1_hexagon_aq_and_variability_by_season.pdf`): columns all seasons + each season; four rows of hot
+  and cold spots: ISO pleasantness, ISO eventfulness, soundscape variability (width of each photo's 80% AQ range,
+  mean over the 8 AQs: how much the sound at that kind of scene can vary from moment to moment) and residual
+  variability (the part a linear fit on the 8 predicted AQs does not explain). Gi* on hexagon means with FDR; grey = tested, not
+  significant. The 8 AQs come in opposite pairs
+  (pleasant/annoying, calm/chaotic, eventful/uneventful, vibrant/monotonous), so the two ISO coordinates carry the
+  pattern. Appendix: Figure S1 (`figure_S1_hexagon_gi_star_aq_hotspots_by_season.pdf`) has the 8 AQs; Figure S2
+  (`figure_S2_hexagon_variability_means_by_season.pdf`, made with Figure 1) the hexagon means of the two variability
+  measures.
 - Figure 2 (`figure_2_hexagon_season_time_of_day_aq_response_types.pdf`): for each hexagon, season and time of day, the
   shift of the 8 AQs from the hexagon's own average, placed on the ISO circumplex: More peaceful / More lively / More
   stressful / More boring than usual by quadrant, or Close to usual (shift under `plot.close_threshold`, 5%).
@@ -91,3 +98,13 @@ files are moved to `data/raw/<city>/history/<exported_at>/` first, so earlier ru
   Mapillary link.
 - `<city>_panorama_view_aq.csv`: the 4 views of each panorama with their own predictions (the panorama row is their mean).
 - `manifest.json`: export time, model commit and md5, sampling settings, row counts, outcome counts, file md5s.
+
+## 6. City analysis (`analysis/analyze_city.py`, files in `data/analysis/<city>/`)
+
+Season and time of day, (optional) Flickr vs Mapillary, and soundscape variability, from `data/raw/<city>/<city>_image_aq.csv`.
+Method notes are at the top of the script; results in `summary.md`, `tables/` and `figures/`.
+
+```bash
+python analysis/analyze_city.py --city manhattan --flickr F:/spatial_temporal_AQ/aq_final/predictions_siglip.csv \
+    --boundary F:/spatial_temporal_AQ/aq_analysis/boundary/manhattan_land_2020.geojson
+```

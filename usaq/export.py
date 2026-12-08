@@ -25,7 +25,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from .common import AQ, is_pano_type, paths
+from .common import is_pano_type, paths
 
 VIEW = re.compile(r"_yaw(\d{3})$")
 URL = "https://www.mapillary.com/app/?pKey={}"
