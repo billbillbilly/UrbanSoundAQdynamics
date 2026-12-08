@@ -1,9 +1,6 @@
 """Parts of paper_results_workflow.py (F:/spatial_temporal_AQ/aq_analysis) that paper_figures.py uses, cut out unchanged."""
 from __future__ import annotations
 
-import argparse
-import os
-import shutil
 import warnings
 from pathlib import Path
 import geopandas as gpd
@@ -12,7 +9,6 @@ import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.patches import FancyArrowPatch, Patch
-from PIL import Image, ImageDraw, ImageFont
 
 
 AQ_ORDER = [

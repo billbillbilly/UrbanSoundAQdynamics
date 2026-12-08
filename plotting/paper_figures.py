@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Make only the two paper figures, with the improved methods.
+"""Make only the paper figures (1, 2 and appendix S1, S2), with the improved methods.
 
-Figure 1  AQ hot / cold spots by season (8 AQ rows x 4 season columns).
-          Gi* on 200 m hexagon means (>= --min-hex-n photos per hexagon-season),
-          Benjamini-Hochberg FDR, and only levels that hold in >= --stability of
-          Monte Carlo redraws within the photos' 80% prediction ranges.
-          figure_1_nominal.pdf shows the same maps before the stability check.
+Figure 1  Where the soundscape is pleasant / eventful, and where it is more or less variable (rows), for all seasons
+          and each season (columns), on 200 m hexagons (>= --min-hex-n photos per hexagon-season); Gi* with
+          Benjamini-Hochberg FDR per map:
+            rows 1-2  hot / cold spots of ISO pleasantness and ISO eventfulness. The 8 AQs come in opposite pairs on
+                      the ISO circumplex (pleasant vs annoying, calm vs chaotic, eventful vs uneventful, vibrant vs
+                      monotonous: Gi* z r = -0.96 to -1.00), so the two ISO coordinates carry the pattern;
+            row 3     hot / cold spots of soundscape variability = width of each photo's 80% AQ range (mean over the
+                      8 AQs, 1-5 scale), i.e. how much the sound at that kind of scene can vary from moment to moment
+                      ("more" / "less variable");
+            row 4     the same for residual variability (what a linear fit on the 8 predicted AQs does not explain; one
+                      fit over all sources).
+Figure S1 Hot / cold spots by season for each of the 8 AQs (8 rows x 4 seasons), for the appendix.
+Figure S2 Hexagon means of variability and of residual variability (same columns), for the appendix.
 Figure 2  Season x time-of-day AQ response types on the same hexagons (--fig2-unit block:
           Census blocks), same plot as before. No clustering: each hexagon-context gets its
           type from its own shift on the ISO circumplex (More peaceful / More lively / More stressful /
           More boring than usual by quadrant, Close to usual below --close-threshold);
-          unit-contexts need >= --min-group photos, and each gets a z-test against
-          its prediction + sampling uncertainty.
+          unit-contexts need >= --min-group photos.
 
 For Mapillary, the panorama offset is removed first (panorama_offset_removed.csv; --no-pano-adjust keeps it).
 Both figures use AQs with the city-wide year effect removed (each photo minus
@@ -33,7 +40,6 @@ import json
 import math
 import os
 import sys
-import warnings
 from pathlib import Path
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path.home() / ".matplotlib-cache"))
@@ -47,10 +53,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import fig_types_plot as paper  # noqa: E402
-import fig_uncertainty as I  # noqa: E402
+import fig_hotspots as I  # noqa: E402
 import fig_workflow  # noqa: E402
 
 AQS = I.AQS
+VAR = "variability"   # mean width of the 8 AQs' 80% ranges (1-5 scale)
+VARR = "residual_variability"   # VAR minus a linear fit on the 8 predicted AQs (plus the mean), one fit over all sources
 
 
 # ---------------------------------------------------------------------
@@ -78,6 +86,10 @@ def load_points(args, area, log):
     missing = [c for c in AQS if c not in df.columns]
     if missing:
         raise RuntimeError(f"Missing AQ columns: {missing}")
+    widths = [f"{a}" for a in AQS if {f"lower_{a}", f"upper_{a}"}.issubset(df.columns)]
+    if len(widths) == len(AQS):
+        df[VAR] = np.mean([pd.to_numeric(df[f"upper_{a}"], errors="coerce") - pd.to_numeric(df[f"lower_{a}"], errors="coerce")
+                           for a in AQS], axis=0)
     df = W.add_temporal_fields(df)
     df = W.drop_rows_without_aq_values(df, AQS)
     pts = W.make_points_gdf(df, args.projected_crs)
@@ -91,7 +103,6 @@ def load_points(args, area, log):
         })
         pts = pts[~key.duplicated().to_numpy()].copy()
         log[f"after_thinning_{args.thin_m:g}m"] = len(pts)
-    log["has_prediction_ranges"] = bool(I.has_sigma(pts, AQS))
     return pts
 
 
@@ -140,64 +151,55 @@ def year_adjust(pts, cols, outdir: Path):
 # Figure 1
 # ---------------------------------------------------------------------
 
-def hex_results(args, points_hex):
-    """Gi* per season x AQ on hexagon means, with nominal and robust levels."""
+def hex_results(args, points_hex, cols=None):
+    """Gi* per season x variable on hexagon means."""
     W = I.W
-    I.STATE["require_stable"] = False
     out = {}
     for season in W.SEASON_ORDER:
         sub = points_hex[points_hex["season"].eq(season)]
-        for c in AQS:
+        for c in (cols or AQS):
             res, _ = I.getis_ord_gi_star_hex(sub[["hex_id", c, "geometry"]], c, 250, min_features=args.min_hex_n)
             if res.empty or "gi_z" not in res.columns:
                 continue
             res = res.rename(columns={c: "hex_mean"})
-            if "gi_bin_nominal" in res.columns:
-                res["gi_bin_robust"] = I.stable_bins(res["gi_bin_nominal"].to_numpy(), res, args.stability)
-            else:  # no prediction ranges: every nominal level counts
-                res["gi_bin_nominal"] = res["gi_bin"].astype(int)
-                res["gi_bin_robust"] = res["gi_bin_nominal"]
+            res["gi_bin"] = res["gi_bin"].astype(int)
             out[(season, c)] = (res, int(len(sub)))
     return out
 
 
-def plot_figure_1(results, boundary, extent, outpath, title, stability):
+ROW_LABEL = {"ISOPls": "ISO pleasantness", "ISOEvs": "ISO eventfulness"}
+
+
+def plot_figure_1(results, boundary, extent, outpath, title, rows_=None):
     """Layout of the original Figure 1 (AQ rows x season columns), drawn on hexagons."""
-    from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
 
     W = I.W
     colors, labels = W.HOTSPOT_COLORS, W.HOTSPOT_LABELS
     seasons = list(W.SEASON_ORDER)
-    fig, axes = plt.subplots(len(AQS), len(seasons), figsize=(3.6 * len(seasons), 3.15 * len(AQS)), squeeze=False)
+    rows_ = rows_ or AQS
+    fig, axes = plt.subplots(len(rows_), len(seasons), figsize=(3.6 * len(seasons), 3.15 * len(rows_)), squeeze=False)
     rows = []
-    for r, aq in enumerate(AQS):
+    for r, aq in enumerate(rows_):
         for c, season in enumerate(seasons):
             ax = axes[r, c]
             W.apply_map_context(ax, boundary=boundary, extent=extent, base_layers=None)
             res, n_photos = results.get((season, aq), (None, 0))
-            hot = cold = hot_n = cold_n = 0
+            hot = cold = 0
             if res is not None:
-                nom, rob = res["gi_bin_nominal"].to_numpy(), res["gi_bin_robust"].to_numpy()
-                res[nom == 0].plot(ax=ax, facecolor=colors[0], edgecolor="#d9d9d9", linewidth=0.15, zorder=1.0)
+                b_ = res["gi_bin"].to_numpy()
+                res[b_ == 0].plot(ax=ax, facecolor=colors[0], edgecolor="#d9d9d9", linewidth=0.15, zorder=1.0)
                 for b in [1, -1, 2, -2, 3, -3]:
-                    faded = res[(nom == b) & (np.abs(rob) < np.abs(b))]
-                    if not faded.empty:
-                        faded.plot(ax=ax, facecolor=colors[b], alpha=0.28, edgecolor="none", zorder=1.5)
-                for b in [1, -1, 2, -2, 3, -3]:
-                    solid = res[rob == b]
-                    if not solid.empty:
-                        solid.plot(ax=ax, facecolor=colors[b], edgecolor="#3b3b3b" if abs(b) >= 2 else "none",
-                                   linewidth=0.25, zorder=2.5)
-                hot, cold = int((rob >= 2).sum()), int((rob <= -2).sum())
-                hot_n, cold_n = int((nom >= 2).sum()), int((nom <= -2).sum())
+                    sel = res[b_ == b]
+                    if not sel.empty:
+                        sel.plot(ax=ax, facecolor=colors[b], edgecolor="#3b3b3b" if abs(b) >= 2 else "none",
+                                 linewidth=0.25, zorder=2.5)
+                hot, cold = int((b_ >= 2).sum()), int((b_ <= -2).sum())
                 rows.append({"AQ": aq, "season": season, "n_photos": n_photos, "n_hexes": len(res),
-                             **{f"nominal_{labels[b]}": int((nom == b).sum()) for b in [3, 2, 1, -1, -2, -3]},
-                             **{f"robust_{labels[b]}": int((rob == b).sum()) for b in [3, 2, 1, -1, -2, -3]}})
-            label = (f"95%/99%: {hot} hot, {cold} cold" + (f" (of {hot_n}, {cold_n})" if (hot_n, cold_n) != (hot, cold) else "")
-                     if hot_n or cold_n else "No 95%/99% clusters")
+                             **{labels[b]: int((b_ == b).sum()) for b in [3, 2, 1, -1, -2, -3]}})
+            label = f"95%/99%: {hot} hot, {cold} cold" if hot or cold else "No 95%/99% clusters"
             ax.text(0.03, 0.97, label, transform=ax.transAxes, ha="left", va="top", fontsize=7,
-                    color="#222222" if hot_n or cold_n else "#777777",
+                    color="#222222" if hot or cold else "#777777",
                     bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.78, "pad": 1.4}, zorder=4)
             ax.text(0.97, 0.04, f"n={n_photos:,}\nhexagons={0 if res is None else len(res):,}", transform=ax.transAxes,
                     ha="right", va="bottom", fontsize=7.5, color="#222222",
@@ -205,20 +207,23 @@ def plot_figure_1(results, boundary, extent, outpath, title, stability):
             if r == 0:
                 ax.set_title(season, fontsize=12, fontweight="bold", pad=6)
             if c == 0:
-                ax.text(-0.055, 0.5, aq, transform=ax.transAxes, ha="right", va="center", fontsize=11, fontweight="bold")
+                ax.text(-0.055, 0.5, ROW_LABEL.get(aq, aq), transform=ax.transAxes, ha="right", va="center", fontsize=11,
+                        fontweight="bold", rotation=90 if aq in ROW_LABEL else 0)
     handles = [Patch(facecolor=colors[b], edgecolor="#3b3b3b" if abs(b) >= 2 else "#d9d9d9", linewidth=0.4,
                      label=labels[b]) for b in [3, 2, 1, 0, -1, -2, -3]]
-    handles.append(Patch(facecolor=colors[2], alpha=0.28, edgecolor="none",
-                         label=f"Faded: not robust to prediction ranges (< {stability:.0%} of draws)"))
-    fig.suptitle(title, fontsize=16, y=0.985)
-    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.009), ncol=4, fontsize=8, frameon=False)
-    fig.subplots_adjust(left=0.075, right=0.995, bottom=0.05, top=0.945, wspace=0.025, hspace=0.08)
+    short = len(rows_) <= 3
+    fig.suptitle(title, fontsize=14 if short else 16, y=1.0 if short else 0.985)
+    fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.0 if short else 0.009), ncol=7 if short else 4,
+               fontsize=8, frameon=False)
+    fig.subplots_adjust(left=0.075, right=0.995, bottom=0.1 if short else 0.05, top=0.88 if short else 0.945,
+                        wspace=0.025, hspace=0.08)
     W.add_figure_north_arrow_and_scale_bar(fig, axes[0, 0], extent)
     W.savefig(outpath)
     return pd.DataFrame(rows)
 
 
-def figure_1(args, pts, boundary, extent, area, outdir: Path, log):
+def figure_s1(args, pts, boundary, extent, area, outdir: Path, log):
+    """Appendix: hot / cold spots of each of the 8 AQs by season."""
     W = I.W
     # the grid is anchored to the study area, so every source uses the same hexagons
     hexgrid = W.create_hex_grid(area.total_bounds, args.hex_size, args.projected_crs)
@@ -228,17 +233,131 @@ def figure_1(args, pts, boundary, extent, area, outdir: Path, log):
     clipped = clipped[~clipped.geometry.is_empty]
     I.STATE["run"] = {"points_hex": points_hex, "aq_cols": AQS}
     I.STATE["hex_geoms"] = clipped.set_index("hex_id").geometry
-
-    results = hex_results(args, points_hex)
+    results = hex_results(args, points_hex, AQS)
     title = f"Hexagon-level Gi* AQ hot/cold spots by season ({args.hex_size:g} m hexagons, FDR-adjusted)"
-    counts = plot_figure_1(results, boundary, extent, outdir / "figure_1_hexagon_gi_star_aq_hotspots_by_season.pdf",
-                           title, args.stability)
-    counts.to_csv(outdir / "figure_1_counts.csv", index=False)
-    table = pd.concat([res.drop(columns="geometry").assign(season=s, AQ=c) for (s, c), (res, _) in results.items()])
+    counts = plot_figure_1(results, boundary, extent, outdir / "figure_S1_hexagon_gi_star_aq_hotspots_by_season.pdf",
+                           title, AQS)
+    counts.to_csv(outdir / "figure_S1_counts.csv", index=False)
+    table = pd.concat([res.drop(columns="geometry").assign(season=s_, AQ=c) for (s_, c), (res, _) in results.items()])
+    table.round(5).to_csv(outdir / "figure_S1_hexagon_results.csv", index=False)
+    log["figure_S1_hot_cold_95"] = int((table["gi_bin"].abs() >= 2).sum())
+
+
+# ---------------------------------------------------------------------
+# Figure 1: AQ hot / cold spots + soundscape variability
+# ---------------------------------------------------------------------
+
+def figure_1(args, pts, boundary, extent, area, outdir: Path, log, limits=None):
+    """Rows: Gi* hot/cold spots of ISO pleasantness and eventfulness; hexagon means and Gi* of soundscape variability
+    and of residual variability. Columns: all seasons, then each season.
+    limits: {column: (lo, hi)} colour limits shared by all sources."""
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+    from matplotlib.patches import Patch
+
+    W = I.W
+    hexgrid = W.create_hex_grid(area.total_bounds, args.hex_size, args.projected_crs)
+    points_hex, used = W.assign_hex_ids(pts, hexgrid)
+    clipped = used.copy()
+    clipped["geometry"] = clipped.geometry.intersection(area.geometry.union_all())
+    clipped = clipped[~clipped.geometry.is_empty]
+    iso = [c for c in ["ISOPls", "ISOEvs"] if c in points_hex.columns]
+    vcols = [c for c in [VAR, VARR] if c in points_hex.columns]
+    I.STATE["run"] = {"points_hex": points_hex, "aq_cols": iso + vcols}
+    I.STATE["hex_geoms"] = clipped.set_index("hex_id").geometry
+    cols = [("All seasons", points_hex)] + [(s, points_hex[points_hex["season"].eq(s)]) for s in W.SEASON_ORDER]
+    results = {}
+    for v in iso + vcols:
+        for name, sub in cols:
+            res, _ = I.getis_ord_gi_star_hex(sub[["hex_id", v, "geometry"]], v, 250, min_features=args.min_hex_n)
+            if res.empty or "gi_z" not in res.columns:
+                continue
+            res = res.rename(columns={v: "hex_mean"})
+            res["gi_bin"] = res["gi_bin"].astype(int)
+            results[(v, name)] = (res, len(sub))
+    limits = dict(limits or {})
+    for v in vcols:
+        if v not in limits:
+            m = pd.concat([r["hex_mean"] for (vv, _), (r, _n) in results.items() if vv == v])
+            limits[v] = (float(m.quantile(0.02)), float(m.quantile(0.98)))
+    colors, labels = W.HOTSPOT_COLORS, W.HOTSPOT_LABELS
+    row_names = {"ISOPls": "ISO pleasantness", "ISOEvs": "ISO eventfulness", VAR: "Variability",
+                 VARR: "Residual variability"}
+    def draw(spec, path, title):
+        nrow = len(spec)
+        fig, axes = plt.subplots(nrow, len(cols), figsize=(3.6 * len(cols), 3.3 * nrow), squeeze=False)
+        rows = []
+        for r, (v, kind) in enumerate(spec):
+            cmap = "viridis" if v == VAR else "PuOr_r"
+            for c, (name, _) in enumerate(cols):
+                res, n = results.get((v, name), (None, 0))
+                ax = axes[r, c]
+                W.apply_map_context(ax, boundary=boundary, extent=extent, base_layers=None)
+                if r == 0:
+                    first = next((results[(vv, name)] for vv, _k in spec if (vv, name) in results), None)
+                    ax.text(0.5, 1.09, name, transform=ax.transAxes, ha="center", va="bottom", fontsize=12,
+                            fontweight="bold")
+                    if first is not None:
+                        ax.text(0.5, 1.02, f"n = {first[1]:,} photos, {len(first[0]):,} hexagons",
+                                transform=ax.transAxes, ha="center", va="bottom", fontsize=8.5, color="#333333")
+                if c == 0:
+                    lab = row_names[v] + (":\nhexagon mean" if kind == "mean" else "")
+                    ax.text(-0.055, 0.5, lab, transform=ax.transAxes, ha="right", va="center", fontsize=10,
+                            fontweight="bold", rotation=90)
+                if res is None:
+                    continue
+                if kind == "mean":
+                    res.plot(ax=ax, column="hex_mean", cmap=cmap, norm=Normalize(*limits[v]), edgecolor="none", zorder=2)
+                else:
+                    b_ = res["gi_bin"].to_numpy()
+                    res[b_ == 0].plot(ax=ax, facecolor=colors[0], edgecolor="#d9d9d9", linewidth=0.15, zorder=1.0)
+                    for b in [1, -1, 2, -2, 3, -3]:
+                        sel = res[b_ == b]
+                        if not sel.empty:
+                            sel.plot(ax=ax, facecolor=colors[b], edgecolor="#3b3b3b" if abs(b) >= 2 else "none",
+                                     linewidth=0.25, zorder=2.5)
+                    hot, cold = int((b_ >= 2).sum()), int((b_ <= -2).sum())
+                    words = ("hot", "cold") if v in iso else ("more variable", "less variable")
+                    ax.text(0.5, -0.01, f"95%/99%: {hot} {words[0]}, {cold} {words[1]}", transform=ax.transAxes,
+                            ha="center", va="top", fontsize=8, color="#222222", clip_on=False)
+                    rows.append({"variable": v, "season": name, "n_photos": n, "n_hexes": len(res),
+                                 "mean": float(res["hex_mean"].mean()), "sd_hex_means": float(res["hex_mean"].std()),
+                                 **{labels[b]: int((b_ == b).sum()) for b in [3, 2, 1, -1, -2, -3]}})
+        has_bar = any(k == "mean" for _, k in spec)
+        fig.subplots_adjust(left=0.05, right=0.93 if has_bar else 0.995, bottom=0.04 + 0.04 / nrow + (0.025 if any(k == "spots" for _, k in spec) else 0),
+                            top=1 - 0.26 / nrow, wspace=0.025, hspace=0.2 if any(k == "spots" for _, k in spec) else 0.12)
+        for v in [v for v, k in spec if k == "mean"]:
+            pos = axes[spec.index((v, "mean")), -1].get_position()
+            cax = fig.add_axes([0.945, pos.y0 + 0.1 * pos.height, 0.008, 0.8 * pos.height])
+            fig.colorbar(ScalarMappable(norm=Normalize(*limits[v]), cmap="viridis" if v == VAR else "PuOr_r"), cax=cax,
+                         label="Mean 80% range width (1-5)" if v == VAR else "Residual variability (1-5)")
+        hot_lab = {3: "Hot spot / more variable 99%", 2: "Hot spot / more variable 95%", 1: "Hot spot / more variable 90%",
+                   0: "Not significant", -1: "Cold spot / less variable 90%", -2: "Cold spot / less variable 95%",
+                   -3: "Cold spot / less variable 99%"}
+        handles = [Patch(facecolor=colors[b], edgecolor="#3b3b3b" if abs(b) >= 2 else "#d9d9d9", linewidth=0.4,
+                         label=hot_lab[b]) for b in [3, 2, 1, 0, -1, -2, -3]]
+        if any(k == "spots" for _, k in spec):
+            fig.legend(handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.0), ncol=4, fontsize=8, frameon=False)
+        fig.suptitle(title, fontsize=13, y=0.995)
+        W.add_figure_north_arrow_and_scale_bar(fig, axes[0, 0], extent)
+        W.savefig(path)
+        return rows
+
+    spots = [(v, "spots") for v in iso + vcols]
+    rows = draw(spots, outdir / "figure_1_hexagon_aq_and_variability_by_season.pdf",
+                "Soundscape by season: hot and cold spots of ISO pleasantness / eventfulness and of soundscape "
+                f"variability (width of the photos' 80% AQ ranges) ({args.hex_size:g} m hexagons; Gi* with FDR)")
+    pd.DataFrame(rows).round(4).to_csv(outdir / "figure_1_counts.csv", index=False)
+    if vcols:
+        draw([(v, "mean") for v in vcols], outdir / "figure_S2_hexagon_variability_means_by_season.pdf",
+             f"Soundscape variability: hexagon means ({args.hex_size:g} m hexagons, >= {args.min_hex_n} photos)")
+    table = pd.concat([res.drop(columns="geometry").assign(variable=v, season=k) for (v, k), (res, _) in results.items()])
     table.round(5).to_csv(outdir / "figure_1_hexagon_results.csv", index=False)
     log["figure_1_hexagons"] = int(points_hex["hex_id"].nunique())
-    log["figure_1_hot_cold_95_nominal"] = int((table["gi_bin_nominal"].abs() >= 2).sum())
-    log["figure_1_hot_cold_95_robust"] = int((table["gi_bin_robust"].abs() >= 2).sum())
+    log["figure_1_hot_cold_95"] = {v: int((table[table["variable"].eq(v) & ~table["season"].eq("All seasons")]["gi_bin"]
+                                           .abs() >= 2).sum()) for v in iso + vcols}
+    log["figure_1_color_limits"] = {k: [round(x, 4) for x in lim] for k, lim in limits.items()}
+    return limits
 
 
 # ---------------------------------------------------------------------
@@ -270,23 +389,6 @@ def block_contexts(args, pts, blocks):
     for c in AQS:
         ctx[f"{c}_resid"] = ctx[c] - ctx[f"{c}_baseline"]
         ctx[f"{c}_pct_resid"] = ctx[f"{c}_resid"] / ctx[f"{c}_baseline"].replace(0, np.nan) * 100
-    # Uncertainty of each residual: context mean vs block mean (prediction + sampling).
-    if I.has_sigma(joined, AQS):
-        z2 = np.zeros(len(ctx))
-        for c in AQS:
-            v_pred = g[c].var(ddof=1).reindex(pd.MultiIndex.from_frame(ctx[key])).to_numpy()
-            v_pred = np.where(np.isfinite(v_pred), v_pred, joined[c].var(ddof=1))
-            s2 = (joined[I.sigma_col(c)] ** 2).groupby([joined[k] for k in key]).mean()
-            s2 = s2.reindex(pd.MultiIndex.from_frame(ctx[key])).to_numpy()
-            var1 = (v_pred + s2)
-            n, nb = ctx["n_group"].to_numpy(float), ctx["n_block"].to_numpy(float)
-            # Var(mean_ctx - mean_block) with the context photos inside the block mean.
-            se = np.sqrt(var1 * (1 / n - 1 / nb).clip(min=0) + 1e-12)
-            ctx[f"{c}_z"] = ctx[f"{c}_resid"] / se
-            z2 += ctx[f"{c}_z"].fillna(0).to_numpy() ** 2
-        from scipy.stats import chi2
-        ctx["profile_chi2"] = z2
-        ctx["profile_p"] = chi2.sf(z2, df=len(AQS))
     return joined, ctx
 
 
@@ -362,7 +464,7 @@ def fig2_contexts(args, pts, area, outdir: Path):
 def fig2_write(args, prep, usable, boundary, extent, outdir: Path, log, title_note=""):
     tag, label, units = prep["tag"], prep["label"], prep["units"]
     cols = ["geoid", "season", "time_of_day4", "cluster", "cluster_type", "n_group"] + [f"{c}_pct_resid" for c in AQS]
-    extra = [c for c in ["iso_pleasant_shift", "iso_eventful_shift", "shift_size", "profile_chi2", "profile_p"]
+    extra = [c for c in ["iso_pleasant_shift", "iso_eventful_shift", "shift_size"]
              if c in usable.columns]
     clusters = usable[cols + extra]
     clusters.rename(columns={"geoid": "hex_id" if prep["hexes"] else "geoid"}).round(5).to_csv(
@@ -375,7 +477,6 @@ def fig2_write(args, prep, usable, boundary, extent, outdir: Path, log, title_no
     prof = usable.groupby(["cluster", "cluster_type"]).agg(
         **{f"{tag}_contexts": ("geoid", "count"), label: ("geoid", "nunique")}, photos=("n_group", "sum"),
         **{f"mean_{c}_pct_resid": (f"{c}_pct_resid", "mean") for c in AQS},
-        **({"share_profile_p_lt_0.05": ("profile_p", lambda p: float((p < 0.05).mean()))} if "profile_p" in usable else {}),
     ).reset_index()
     prof.round(4).to_csv(outdir / "figure_2_archetype_profiles.csv", index=False)
 
@@ -403,8 +504,6 @@ def fig2_write(args, prep, usable, boundary, extent, outdir: Path, log, title_no
         "figure_2_type_rule": f"circumplex quadrant of the shift; 'Close to usual' if shift < {args.close_threshold:g}%",
         "figure_2_shift_size_median": round(float(usable["shift_size"].median()), 2),
     })
-    if "profile_p" in usable.columns:
-        log["figure_2_share_contexts_profile_p_lt_0.05"] = round(float((usable["profile_p"] < 0.05).mean()), 4)
 
 
 def figure_2(args, pts, boundary, extent, area, outdir: Path, log):
@@ -441,10 +540,7 @@ def main(argv=None):
     p.add_argument("--no-year-adjust", action="store_true")
     p.add_argument("--no-pano-adjust", action="store_true", help="Keep the panorama offset (Mapillary).")
     p.add_argument("--no-fdr", action="store_true")
-    p.add_argument("--stability", type=float, default=0.8)
-    p.add_argument("--mc-draws", type=int, default=200)
-    p.add_argument("--error-corr", type=float, default=0.0)
-    p.add_argument("--figures", nargs="+", choices=["1", "2"], default=["1", "2"])
+    p.add_argument("--figures", nargs="+", choices=["1", "2", "S1"], default=["1", "2", "S1"])
     p.add_argument("--close-threshold", type=float, default=5.0,
                    help="Figure 2: a unit-context whose circumplex shift is below this (percent) is 'Close to usual'.")
     p.add_argument("--input2", help="A second source (e.g. Mapillary next to Flickr). Figure 2 then uses one set of "
@@ -474,21 +570,50 @@ def main(argv=None):
         outdir.mkdir(parents=True, exist_ok=True)
         I.STATE.update(
             source=src, hotspot_unit="hex", hotspot_min_n=args.min_hex_n, hotspot_min_hexes=10,
-            fdr=not args.no_fdr, uncertainty=True, error_corr=args.error_corr, mc_draws=args.mc_draws,
-            stability=args.stability, ring_band=1.05 * math.sqrt(3) * args.hex_size,
+            fdr=not args.no_fdr, ring_band=1.05 * math.sqrt(3) * args.hex_size,
         )
         log = {"input": str(inp), "source": src}
         pts = load_points(a, area, log)
-        cols = AQS + [c for c in ["ISOPls", "ISOEvs"] if c in pts.columns]
+        cols = AQS + [c for c in ["ISOPls", "ISOEvs", VAR] if c in pts.columns]
         if "is_pano" in pts.columns and not args.no_pano_adjust:
             pts = pano_adjust(pts, cols, outdir, log)
         log["pano_adjust"] = "is_pano" in pts.columns and not args.no_pano_adjust
         if not args.no_year_adjust:
             pts = year_adjust(pts, cols, outdir)
         log["year_adjust"] = not args.no_year_adjust
-        if "1" in args.figures:
-            figure_1(a, pts, boundary, extent, area, outdir, log)
+        if "S1" in args.figures:
+            figure_s1(a, pts, boundary, extent, area, outdir, log)
         runs.append({"args": a, "pts": pts, "outdir": outdir, "log": log})
+
+    if "1" in args.figures:
+        withv = [r for r in runs if VAR in r["pts"].columns]
+        if withv:
+            # residual variability: one linear fit on the 8 AQs over all sources, so it means the same thing
+            X = np.vstack([np.column_stack([np.ones(len(r["pts"]))] + [r["pts"][a].to_numpy(float) for a in AQS])
+                           for r in withv])
+            y = np.concatenate([r["pts"][VAR].to_numpy(float) for r in withv])
+            ok = np.isfinite(X).all(1) & np.isfinite(y)
+            coef = np.linalg.lstsq(X[ok], y[ok], rcond=None)[0]
+            for r in withv:
+                Xr = np.column_stack([np.ones(len(r["pts"]))] + [r["pts"][a].to_numpy(float) for a in AQS])
+                r["pts"][VARR] = r["pts"][VAR].to_numpy(float) - Xr @ coef + float(y[ok].mean())
+                r["log"]["figure_1_residual_fit_r2"] = round(float(1 - np.var(y[ok] - X[ok] @ coef) / np.var(y[ok])), 4)
+            # one colour scale per variable for all sources (2nd-98th percentile of their hexagon means)
+            lim = {}
+            for v in [VAR, VARR]:
+                means = []
+                for r in withv:
+                    hg = I.W.create_hex_grid(area.total_bounds, args.hex_size, args.projected_crs)
+                    ph, _ = I.W.assign_hex_ids(r["pts"], hg)
+                    g = ph.groupby("hex_id")[v].agg(["mean", "size"])
+                    means.append(g.loc[g["size"] >= args.min_hex_n, "mean"])
+                m = pd.concat(means)
+                lim[v] = (float(m.quantile(0.02)), float(m.quantile(0.98)))
+        else:
+            lim = {}
+            print("No lower_/upper_ columns: Figure 1 shows the ISO rows only.")
+        for r in runs:
+            figure_1(r["args"], r["pts"], boundary, extent, area, r["outdir"], r["log"], limits=lim)
 
     if "2" in args.figures:
         if args.fig2_unit == "block" and not args.census_blocks:

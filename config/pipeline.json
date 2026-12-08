@@ -51,7 +51,7 @@
     "hex_size": 200,
     "min_group": 3,
     "close_threshold": 5.0,
-    "figures": ["1", "2"]
+    "figures": ["1", "2", "S1"]
   },
 
   "model": {
