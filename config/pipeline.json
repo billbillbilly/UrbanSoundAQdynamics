@@ -29,7 +29,7 @@
     "min_spacing_m_within_sequence": [40, 25],
     "max_cells_per_year": 2000,
     "include_panoramas": true,
-    "local_hours": [7, 19],
+    "local_hours": null,
     "min_quality_score": null,
     "seed": 20261114
   },

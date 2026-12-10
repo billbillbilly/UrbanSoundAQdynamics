@@ -126,12 +126,34 @@ def _make_views(cfg):
     return _MAKE_VIEWS["f"]
 
 
+def _pending(rows, need, done_ids, skip_ids):
+    """True if the stratum's sample is not yet filled in rank order: walking the candidates by rank (rejected ones
+    skipped), a candidate that is neither downloaded nor rejected comes before `need` downloaded ones. Counting any
+    downloaded candidate instead would keep images from an earlier draw of the sample when the pool changes (e.g.
+    after widening local_hours), so higher-ranked new candidates would never be fetched."""
+    have = 0
+    for i in rows.id:
+        if have >= need:
+            return False
+        if i in skip_ids:
+            continue
+        if i in done_ids:
+            have += 1
+        else:
+            return True
+    return False
+
+
 def _stratum(sess, token, rows, need, done_ids, skip_ids, cfg, P):
-    out, have = [], sum(1 for i in rows.id if i in done_ids)
+    """Fill the stratum in rank order: already downloaded candidates count where they rank, missing ones are fetched."""
+    out, have = [], 0
     for _, row in rows.iterrows():
         if have >= need:
             break
-        if row.id in done_ids or row.id in skip_ids:
+        if row.id in skip_ids:
+            continue
+        if row.id in done_ids:
+            have += 1
             continue
         res = _try_one(sess, token, row, cfg, P)
         out.append(res)
@@ -159,10 +181,10 @@ def run(cfg, cities, limit_strata=None):
         final = set(log.id[log.status == "rejected"]) | rejected               # never retried
         groups = [g.sort_values("rank") for _, g in cand.groupby(["year", "cell_id"])]
         target = (lambda g: int(g.stratum_target.iloc[0])) if "stratum_target" in cand else (lambda g: need)
+        todo = [g for g in groups if _pending(g, target(g), done_ids, final)]
         short = [g for g in groups if sum(1 for i in g.id if i in done_ids) < target(g)]
-        todo = [g for g in short if any(i not in done_ids and i not in final for i in g.id)]
-        print(f"[{slug}] {len(groups):,} strata: {len(groups) - len(short):,} complete, "
-              f"{len(short) - len(todo):,} exhausted (no candidate left), {len(todo):,} to do")
+        print(f"[{slug}] {len(groups):,} strata: {len(groups) - len(todo):,} complete in rank order, "
+              f"{len(todo):,} to do ({len(short):,} below target by count)")
         if limit_strata:
             todo = todo[:limit_strata]
         if not todo:
