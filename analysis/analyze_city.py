@@ -14,17 +14,21 @@ Data
   concentrated in a few years.
 - Flickr (optional): photos inside the study area, thinned to one photo per owner x day x 50 m cell (as in the paper
   figures). Flickr times are camera clock times.
-- Cells: the pipeline's 200 m UTM grid cells (cell_id = floor(x/200)_floor(y/200)); Flickr photos get the same cells.
+- Spatial unit ("cell" in the code and table names): the same hexagons as the paper figures (plotting/paper_figures.py):
+  pointy-top hexagons with --hex-size 200 m from centre to vertex, a grid anchored to the bounds of the study area
+  (--boundary) in the city's UTM zone, built by plotting/fig_workflow.create_hex_grid; both sources use the same grid.
+  --unit square gives the older 200 m UTM squares (cell_id = floor(x/200)_floor(y/200)).
 
 Methods (all effects come with 95% intervals clustered by cell, so photos of the same place are not treated
 as independent)
 1. Season and time of day: effects within cell-year (cell x year fixed effects), so a season is compared with other
    seasons in the same place and year; shown as deviations from the mean of the seasons (or time bins). Time bins
-   follow the paper (Morning 05-12, Afternoon 12-17, Evening-Night 17-05); Mapillary covers 07-19 only, so the
-   comparison with Flickr uses 07-19 for both. Mapillary season effects are also given for 2014-2018 and 2019-2024.
+   follow the paper (Morning 05-12, Afternoon 12-17, Evening-Night 17-05). Both sources use all hours by default;
+   --hours 7-19 restricts both to 07:00-19:00 (robustness check; the pipeline sampled 07-19 only before 2026-12-09).
+   Mapillary season effects are also given for 2014-2018 and 2019-2024.
    Season pattern stability: whether the same places stand out in each season (correlation of cell means between
    seasons, corrected for each season's split-half reliability).
-2. Flickr vs Mapillary: cells with >= 3 photos in both sources, same years (overlap) and hours (07-19). Correlation of
+2. Flickr vs Mapillary: cells with >= 3 photos in both sources, same years (overlap) and hours (all, or --hours). Correlation of
    cell means, each source's split-half reliability, the correlation corrected for that unreliability, and the mean
    level difference.
 3. Soundscape variability: each photo's 80% AQ ranges say how much the sound at that kind of scene can vary from
@@ -52,6 +56,24 @@ SEASONS = ["Winter", "Spring", "Summer", "Fall"]
 TODS = ["Morning", "Afternoon", "Evening-Night"]
 Z80 = 1.2815515655446004
 CELL = 200.0
+UNIT = {"kind": "hex", "size": 200.0, "grid": None}  # set in main(); the grid is built once from the study area
+WIN = {"h0": 0, "h1": 24, "lab": "all hours"}          # local-hour window for both sources; set in main() (--hours)
+MAPL, FLW = "Mapillary all hours", "Flickr all hours"  # source labels for the window; set by set_window()
+
+
+def set_window(spec):
+    """'all' or 'H0-H1' (e.g. 7-19): local hours [H0, H1) kept for both sources."""
+    global MAPL, FLW
+    if spec in (None, "", "all"):
+        WIN.update(h0=0, h1=24, lab="all hours")
+    else:
+        h0, h1 = (int(x) for x in spec.split("-"))
+        WIN.update(h0=h0, h1=h1, lab=f"{h0:02d}-{h1:02d} h")
+    MAPL, FLW = f"Mapillary {WIN['lab']}", f"Flickr {WIN['lab']}"
+
+
+def inwin(h):
+    return (h >= WIN["h0"]) & (h < WIN["h1"])
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -163,13 +185,28 @@ def read_boundary(path, crs):
     return b.geometry.union_all() if hasattr(b.geometry, "union_all") else b.geometry.unary_union
 
 
+def hex_grid(area, crs, size):
+    """The paper figures' hexagon grid (same function, same anchor: the study area's bounds)."""
+    import sys
+    sys.path.insert(0, str(ROOT / "plotting"))
+    from fig_workflow import create_hex_grid
+    return create_hex_grid(area.bounds, size, crs)
+
+
 def add_cells(df, crs):
     from pyproj import Transformer
     t = Transformer.from_crs(4326, crs, always_xy=True)
     x, y = t.transform(df.lon.to_numpy(), df.lat.to_numpy())
     df["x"], df["y"] = x, y
-    df["cell_id"] = (np.floor(x / CELL).astype(int).astype(str) + "_" + np.floor(y / CELL).astype(int).astype(str))
-    return df
+    if UNIT["kind"] == "square" or UNIT["grid"] is None:
+        df["cell_id"] = (np.floor(x / CELL).astype(int).astype(str) + "_" + np.floor(y / CELL).astype(int).astype(str))
+        return df
+    import geopandas as gpd
+    pts = gpd.GeoDataFrame(index=df.index, geometry=gpd.points_from_xy(x, y), crs=crs)
+    j = gpd.sjoin(pts, UNIT["grid"][["hex_id", "geometry"]], how="left", predicate="within")
+    j = j[~j.index.duplicated()]
+    df["cell_id"] = j["hex_id"].reindex(df.index)
+    return df[df.cell_id.notna()].copy()  # as paper_figures (inner join): points on a hexagon edge drop out
 
 
 def inside(df, area):
@@ -189,6 +226,8 @@ def load_mapillary(city, area, crs, log):
     df = add_cells(df.drop(columns=["cell_id"]), crs)
     df = df[inside(df, area)].copy()
     log["mapillary_in_study_area"] = len(df)
+    df = df[inwin(df.local_hour)].copy()
+    log[f"mapillary_{WIN['lab'].replace(' ', '_')}"] = len(df)
     df["is_pano"] = df.is_pano.astype(str).str.lower().isin(["true", "1"])
     df["hour"] = np.floor(df.local_hour).astype(int)
     df["season"] = season_of(df.month.to_numpy())
@@ -250,22 +289,23 @@ def season_tod(m, flickr, out):
     rows = []
     m = m.copy()
     m["cy"] = m.cell_id + "|" + m.year.astype(str)
-    rows += effects_within(m, "season", SEASONS, "cy", "Mapillary 07-19 h")
-    rows += effects_within(m, "tod", TODS, "cy", "Mapillary 07-19 h")
+    rows += effects_within(m, "season", SEASONS, "cy", MAPL)
+    rows += effects_within(m, "tod", TODS, "cy", MAPL)
     for lab, yrs in [("Mapillary 2014-2018", range(2014, 2019)), ("Mapillary 2019-2024", range(2019, 2025))]:
         rows += effects_within(m[m.year.isin(yrs)], "season", SEASONS, "cy", lab)
-    hours = list(range(7, 19))
+    hours = list(range(WIN["h0"], WIN["h1"]))
     m["hour_s"] = m.hour.astype(str)
-    rows += effects_within(m, "hour_s", [str(h) for h in hours], "cy", "Mapillary 07-19 h")
+    rows += effects_within(m, "hour_s", [str(h) for h in hours], "cy", MAPL)
     if flickr is not None:
         f = flickr.copy()
         f["cy"] = f.cell_id + "|" + f.year.astype(str)
         f["hour_s"] = f.hour.astype(str)
-        day = f[(f.local_hour >= 7) & (f.local_hour < 19)]
-        rows += effects_within(day, "season", SEASONS, "cy", "Flickr 07-19 h")
-        rows += effects_within(day, "tod", TODS, "cy", "Flickr 07-19 h")
-        rows += effects_within(f, "season", SEASONS, "cy", "Flickr all hours")
-        rows += effects_within(f, "tod", TODS, "cy", "Flickr all hours")
+        day = f[inwin(f.local_hour)]
+        rows += effects_within(day, "season", SEASONS, "cy", FLW)
+        rows += effects_within(day, "tod", TODS, "cy", FLW)
+        if FLW != "Flickr all hours":
+            rows += effects_within(f, "season", SEASONS, "cy", "Flickr all hours")
+            rows += effects_within(f, "tod", TODS, "cy", "Flickr all hours")
         rows += effects_within(f, "hour_s", [str(h) for h in range(24)], "cy", "Flickr all hours")
     t = pd.DataFrame(rows)
     t.to_csv(out / "tables" / "season_time_effects.csv", index=False)
@@ -347,7 +387,7 @@ def split_half(d, v, group, reps=50, seed=0):
 def compare_sources(m, f, out, min_n=3, reps=1000, seed=0):
     yrs = sorted(set(m.year) & set(f.year))
     md = m[m.year.isin(yrs)]
-    fd = f[f.year.isin(yrs) & (f.local_hour >= 7) & (f.local_hour < 19)]
+    fd = f[f.year.isin(yrs) & inwin(f.local_hour)]
     cm = md.groupby("cell_id")
     cf = fd.groupby("cell_id")
     nm, nf = cm.size(), cf.size()
@@ -379,7 +419,7 @@ def compare_sources(m, f, out, min_n=3, reps=1000, seed=0):
     cellt.to_csv(out / "tables" / "flickr_vs_mapillary_cell_means.csv", index=False)
     # all photos, both sources, same years and hours
     allr = []
-    for lab, d in [("Mapillary", m[m.year.isin(yrs)]), ("Flickr", f[f.year.isin(yrs) & (f.local_hour >= 7) & (f.local_hour < 19)])]:
+    for lab, d in [("Mapillary", m[m.year.isin(yrs)]), ("Flickr", f[f.year.isin(yrs) & inwin(f.local_hour)])]:
         for v in VARS:
             allr.append({"source": lab, "aq": LABEL[v], "photos": len(d), "cells": d.cell_id.nunique(),
                          "mean": d[v].mean(), "sd": d[v].std()})
@@ -456,7 +496,7 @@ def variability(m, f, out):
     if f is not None:
         yrs = sorted(set(m.year) & set(f.year))
         md = m[m.year.isin(yrs)].copy()
-        fd = f[f.year.isin(yrs) & (f.local_hour >= 7) & (f.local_hour < 19)].copy()
+        fd = f[f.year.isin(yrs) & inwin(f.local_hour)].copy()
         r_cu = demean(md.variability.to_numpy(float), [md.camera.astype(str).to_numpy(),
                                                       md.creator_id.astype(str).to_numpy()], np.ones(len(md)))[:, 0]
         md["variability_cam_upl"] = r_cu + md.variability.mean()
@@ -484,18 +524,19 @@ def variability(m, f, out):
     mm = m.copy()
     mm["cy"] = mm.cell_id + "|" + mm.year.astype(str)
     mm["hour_s"] = mm.hour.astype(str)
-    eff += effects_within(mm, "season", SEASONS, "cy", "Mapillary 07-19 h", vars_=VARV)
-    eff += effects_within(mm, "tod", TODS, "cy", "Mapillary 07-19 h", vars_=VARV)
-    eff += effects_within(mm, "hour_s", [str(h) for h in range(7, 19)], "cy", "Mapillary 07-19 h", vars_=VARV)
+    eff += effects_within(mm, "season", SEASONS, "cy", MAPL, vars_=VARV)
+    eff += effects_within(mm, "tod", TODS, "cy", MAPL, vars_=VARV)
+    eff += effects_within(mm, "hour_s", [str(h) for h in range(WIN["h0"], WIN["h1"])], "cy", MAPL, vars_=VARV)
     if f is not None:
         ff = f.copy()
         ff["cy"] = ff.cell_id + "|" + ff.year.astype(str)
         ff["hour_s"] = ff.hour.astype(str)
-        day = ff[(ff.local_hour >= 7) & (ff.local_hour < 19)]
-        eff += effects_within(day, "season", SEASONS, "cy", "Flickr 07-19 h", vars_=VARV)
-        eff += effects_within(day, "tod", TODS, "cy", "Flickr 07-19 h", vars_=VARV)
-        eff += effects_within(ff, "season", SEASONS, "cy", "Flickr all hours", vars_=VARV)
-        eff += effects_within(ff, "tod", TODS, "cy", "Flickr all hours", vars_=VARV)
+        day = ff[inwin(ff.local_hour)]
+        eff += effects_within(day, "season", SEASONS, "cy", FLW, vars_=VARV)
+        eff += effects_within(day, "tod", TODS, "cy", FLW, vars_=VARV)
+        if FLW != "Flickr all hours":
+            eff += effects_within(ff, "season", SEASONS, "cy", "Flickr all hours", vars_=VARV)
+            eff += effects_within(ff, "tod", TODS, "cy", "Flickr all hours", vars_=VARV)
         eff += effects_within(ff, "hour_s", [str(h) for h in range(24)], "cy", "Flickr all hours", vars_=VARV)
     eff = pd.DataFrame(eff)
     eff.to_csv(out / "tables" / "variability_season_time_effects.csv", index=False)
@@ -508,7 +549,7 @@ def variability_figures(out, desc, comp, eff, m, f):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fd = out / "figures"
-    col = {"Mapillary 07-19 h": "#1b6ca8", "Flickr 07-19 h": "#d95f02", "Flickr all hours": "#fdb863"}
+    col = {MAPL: "#1b6ca8", FLW: "#d95f02", "Flickr all hours": "#fdb863"}
     srcs = [s for s in col if (eff.source == s).any()]
     fig, axs = plt.subplots(2, 3, figsize=(10, 5.4))
     for r, v in enumerate(["Variability", "Residual variability"]):
@@ -526,7 +567,7 @@ def variability_figures(out, desc, comp, eff, m, f):
             ax.set_title(f"{v} by {'season' if fac == 'season' else 'time of day'}", fontsize=8)
             ax.set_ylabel("Difference from the mean (range width)")
         ax = axs[r, 2]
-        for s, cc in [("Mapillary 07-19 h", col["Mapillary 07-19 h"]), ("Flickr all hours", col["Flickr 07-19 h"])]:
+        for s, cc in [(MAPL, col[MAPL]), ("Flickr all hours", col[FLW])]:
             g = eff[(eff.source == s) & (eff.factor == "hour_s") & (eff.aq == v)].copy()
             if g.empty:
                 continue
@@ -548,7 +589,7 @@ def variability_figures(out, desc, comp, eff, m, f):
         return
     yrs = sorted(set(m.year) & set(f.year))
     md = m[m.year.isin(yrs)]
-    fdd = f[f.year.isin(yrs) & (f.local_hour >= 7) & (f.local_hour < 19)]
+    fdd = f[f.year.isin(yrs) & inwin(f.local_hour)]
     nm, nf = md.groupby("cell_id").size(), fdd.groupby("cell_id").size()
     cells = nm[nm >= 3].index.intersection(nf[nf >= 3].index)
     fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.2))
@@ -580,8 +621,8 @@ def figures(out, st, comp, cellt, area, crs):
            "Mapillary": "#1b6ca8", "Flickr": "#d95f02"}
 
     # Figure A: season and time-of-day effects, ISOP / ISOE, both sources
-    srcs = [s for s in ["Mapillary 07-19 h", "Flickr 07-19 h", "Flickr all hours"] if (st.source == s).any()]
-    scol = {"Mapillary 07-19 h": col["Mapillary"], "Flickr 07-19 h": col["Flickr"], "Flickr all hours": "#fdb863"}
+    srcs = [s for s in dict.fromkeys([MAPL, FLW, "Flickr all hours"]) if (st.source == s).any()]
+    scol = {MAPL: col["Mapillary"], FLW: col["Flickr"], "Flickr all hours": "#fdb863"}
     fig, axs = plt.subplots(2, 2, figsize=(7.2, 5))
     for r, (fac, levels) in enumerate([("season", SEASONS), ("tod", TODS)]):
         for c_, aq in enumerate(["ISOPleasant", "ISOEventful"]):
@@ -633,7 +674,7 @@ def figures(out, st, comp, cellt, area, crs):
     # Figure C: hourly profile
     fig, axs = plt.subplots(1, 2, figsize=(7.2, 2.6))
     for ax, aq in zip(axs, ["ISOPleasant", "ISOEventful"]):
-        for s, c in [("Mapillary 07-19 h", col["Mapillary"]), ("Flickr all hours", col["Flickr"])]:
+        for s, c in [(MAPL, col["Mapillary"]), ("Flickr all hours", col["Flickr"])]:
             g = st[(st.source == s) & (st.factor == "hour_s") & (st.aq == aq)].copy()
             if g.empty:
                 continue
@@ -682,9 +723,13 @@ def figures(out, st, comp, cellt, area, crs):
     # Figure E: maps of cell means and difference
     import geopandas as gpd
     from shapely.geometry import box
-    ij = cellt.cell_id.str.split("_", expand=True).astype(int)
-    geo = gpd.GeoDataFrame(cellt, geometry=[box(i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL)
-                                            for i, j in zip(ij[0], ij[1])], crs=crs)
+    if UNIT["grid"] is not None:
+        g = UNIT["grid"].set_index("hex_id").geometry
+        geo = gpd.GeoDataFrame(cellt, geometry=g.loc[cellt.cell_id].to_numpy(), crs=crs)
+    else:
+        ij = cellt.cell_id.str.split("_", expand=True).astype(int)
+        geo = gpd.GeoDataFrame(cellt, geometry=[box(i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL)
+                                                for i, j in zip(ij[0], ij[1])], crs=crs)
     outline = gpd.GeoSeries([area], crs=crs)
     fig, axs = plt.subplots(2, 3, figsize=(8, 8.5))
     for r, aq in enumerate(["iso_pleasant", "iso_eventful"]):
@@ -702,7 +747,8 @@ def figures(out, st, comp, cellt, area, crs):
                      legend_kwds={"shrink": 0.5})
             ax.set_title(title, fontsize=8)
             ax.set_axis_off()
-    fig.suptitle("200 m cells with >= 3 photos in both sources (same years, 07-19 h)", fontsize=8)
+    unit = f"{UNIT['size']:g} m hexagons" if UNIT["grid"] is not None else f"{CELL:g} m cells"
+    fig.suptitle(f"{unit} with >= 3 photos in both sources (same years, {WIN['lab']})", fontsize=8)
     fig.tight_layout()
     fig.savefig(fd / "E_flickr_vs_mapillary_maps.pdf")
     plt.close(fig)
@@ -715,7 +761,7 @@ def summary_md(out, log, st, comp, meta, off, vres=None, sps=None):
         return f"{r[k]:+.3f} [{r.ci95_lo:+.3f}, {r.ci95_hi:+.3f}]"
     L = [f"# {log['city'].capitalize()}: analysis of predicted AQs", "",
          "Generated by analysis/analyze_city.py. All numbers are on the model's scales (AQs 1-5; ISO coordinates -1..1).",
-         "", "## Data", ""]
+         "", f"Spatial unit (\"cell\" below): {log.get('spatial_unit', '200 m UTM squares')}.", "", "## Data", ""]
     L += [f"- {k}: {v}" for k, v in log.items() if k != "city"]
     L += ["", "Panorama offset (panorama minus single photo, same cell and year): " +
           ", ".join(f"{LABEL[k]} {v:+.3f}" for k, v in off.items() if k.startswith("iso")), ""]
@@ -785,9 +831,15 @@ def main():
     ap.add_argument("--boundary", default=None, help="study area (default data/boundaries/<city>_land.geojson, "
                                                      "else <city>.geojson)")
     ap.add_argument("--outdir", default=None)
+    ap.add_argument("--unit", choices=["hex", "square"], default="hex",
+                    help="spatial unit: the paper figures' hexagons (default) or 200 m UTM squares")
+    ap.add_argument("--hex-size", type=float, default=200.0, help="hexagon size, centre to vertex (m), as paper_figures")
+    ap.add_argument("--hours", default="all", help="local hours for both sources: all (default) or e.g. 7-19")
     a = ap.parse_args()
     city = a.city
-    out = Path(a.outdir) if a.outdir else ROOT / "data" / "analysis" / city
+    set_window(a.hours)
+    out = Path(a.outdir) if a.outdir else ROOT / "data" / "analysis" / (
+        city if WIN["lab"] == "all hours" else f"{city}_hours_{WIN['h0']:02d}-{WIN['h1']:02d}")
     (out / "tables").mkdir(parents=True, exist_ok=True)
     (out / "figures").mkdir(parents=True, exist_ok=True)
     bdir = ROOT / "data" / "boundaries"
@@ -795,11 +847,15 @@ def main():
         (p for p in [bdir / f"{city}_land.geojson", bdir / f"{city}.geojson"] if p.exists()), None)
     if bpath is None:
         raise SystemExit("No boundary; pass --boundary")
-    log = {"city": city, "boundary": str(bpath)}
+    log = {"city": city, "boundary": str(bpath), "hours": WIN["lab"]}
     raw = pd.read_csv(ROOT / "data" / "raw" / city / f"{city}_image_aq.csv", usecols=["utm_epsg"], nrows=5)
     crs = f"EPSG:{int(raw.utm_epsg.iloc[0])}"
     log["crs"] = crs
     area = read_boundary(bpath, crs)
+    UNIT["kind"], UNIT["size"] = a.unit, a.hex_size
+    if a.unit == "hex":
+        UNIT["grid"] = hex_grid(area, crs, a.hex_size)
+    log["spatial_unit"] = f"{a.hex_size:g} m hexagons (paper grid)" if a.unit == "hex" else f"{CELL:g} m UTM squares"
     m = load_mapillary(city, area, crs, log)
     vs, off = variants(m)
     log["mapillary_perspective_photos"] = len(vs["perspective_only"])

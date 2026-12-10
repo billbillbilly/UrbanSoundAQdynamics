@@ -2,7 +2,8 @@
 
 Design (per city):
   * filters: panoramas only if include_panoramas (each panorama is later cut into 4 perspective views whose
-    predictions are averaged, and counts as one image of its stratum), local daylight hours, optional
+    predictions are averaged, and counts as one image of its stratum), optional local hours (local_hours;
+    null = all hours, the default since 2026-12-09), optional
     quality_score floor;
   * a fixed square grid (cell_size_m, local UTM) shared by all years -> strata = (cell, year);
   * one random permutation of all cells per city, shared by all years; each year takes its covered cells in that
